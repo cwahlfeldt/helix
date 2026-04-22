@@ -225,8 +225,9 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
         "space" => { "Space"
             "f" => file_picker,
             "F" => file_picker_in_current_directory,
-            "e" => file_explorer,
-            "." => file_explorer_in_current_buffer_directory,
+            "e" => file_tree_toggle,
+            "E" => file_tree_focus,
+            "." => file_tree_reveal,
             "b" => buffer_picker,
             "j" => jumplist_picker,
             "s" => lsp_or_syntax_symbol_picker,

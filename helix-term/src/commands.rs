@@ -403,9 +403,9 @@ impl MappableCommand {
         file_picker, "Open file picker",
         file_picker_in_current_buffer_directory, "Open file picker at current buffer's directory",
         file_picker_in_current_directory, "Open file picker at current working directory",
-        file_explorer, "Open file explorer in workspace root",
-        file_explorer_in_current_buffer_directory, "Open file explorer at current buffer's directory",
-        file_explorer_in_current_directory, "Open file explorer at current working directory",
+        file_tree_toggle, "Toggle the file tree sidebar",
+        file_tree_reveal, "Open file tree and reveal the current buffer",
+        file_tree_focus, "Toggle focus between the file tree sidebar and the editor",
         code_action, "Perform code action",
         buffer_picker, "Open buffer picker",
         jumplist_picker, "Open jumplist picker",
@@ -3235,56 +3235,74 @@ fn file_picker_in_current_directory(cx: &mut Context) {
     cx.push_layer(Box::new(overlaid(picker)));
 }
 
-fn file_explorer(cx: &mut Context) {
+fn file_tree_toggle(cx: &mut Context) {
+    use crate::ui::file_tree::{FileTree, ID};
+    if cx.editor.sidebar_width > 0 {
+        // Sidebar is open; remove it and clear the reserved width so the
+        // editor reclaims the space on the next frame.
+        cx.callback.push(Box::new(|compositor, cx| {
+            compositor.remove(ID);
+            cx.editor.sidebar_width = 0;
+            cx.editor.sidebar_focused = false;
+        }));
+        return;
+    }
     let root = find_workspace().0;
     if !root.exists() {
         cx.editor.set_error("Workspace directory does not exist");
         return;
     }
-
-    if let Ok(picker) = ui::file_explorer(root, cx.editor) {
-        cx.push_layer(Box::new(overlaid(picker)));
-    }
-}
-
-fn file_explorer_in_current_buffer_directory(cx: &mut Context) {
-    let doc_dir = doc!(cx.editor)
-        .path()
-        .and_then(|path| path.parent().map(|path| path.to_path_buf()));
-
-    let path = match doc_dir {
-        Some(path) => path,
-        None => {
-            let cwd = helix_stdx::env::current_working_dir();
-            if !cwd.exists() {
-                cx.editor.set_error(
-                    "Current buffer has no parent and current working directory does not exist",
-                );
-                return;
-            }
-            cx.editor.set_error(
-                "Current buffer has no parent, opening file explorer in current working directory",
-            );
-            cwd
+    match FileTree::new(root, cx.editor) {
+        Ok(tree) => {
+            let width = tree.width();
+            cx.editor.sidebar_width = width;
+            cx.editor.sidebar_focused = true;
+            cx.callback.push(Box::new(move |compositor, _cx| {
+                compositor.push(Box::new(tree));
+            }));
         }
-    };
-
-    if let Ok(picker) = ui::file_explorer(path, cx.editor) {
-        cx.push_layer(Box::new(overlaid(picker)));
+        Err(e) => {
+            cx.editor
+                .set_error(format!("Failed to open file tree: {}", e));
+        }
     }
 }
 
-fn file_explorer_in_current_directory(cx: &mut Context) {
-    let cwd = helix_stdx::env::current_working_dir();
-    if !cwd.exists() {
-        cx.editor
-            .set_error("Current working directory does not exist");
+fn file_tree_reveal(cx: &mut Context) {
+    // MVP: behave like toggle-if-closed; full reveal logic is a follow-up.
+    if cx.editor.sidebar_width == 0 {
+        file_tree_toggle(cx);
         return;
     }
+    // Already open — just refocus.
+    cx.editor.sidebar_focused = true;
+    cx.callback.push(Box::new(|compositor, _cx| {
+        if let Some(tree) =
+            compositor.find_id::<crate::ui::file_tree::FileTree>(crate::ui::file_tree::ID)
+        {
+            tree.focus();
+        }
+    }));
+}
 
-    if let Ok(picker) = ui::file_explorer(cwd, cx.editor) {
-        cx.push_layer(Box::new(overlaid(picker)));
+fn file_tree_focus(cx: &mut Context) {
+    if cx.editor.sidebar_width == 0 {
+        return;
     }
+    // Toggle focus between the sidebar and the editor.
+    let should_focus = !cx.editor.sidebar_focused;
+    cx.editor.sidebar_focused = should_focus;
+    cx.callback.push(Box::new(move |compositor, _cx| {
+        if let Some(tree) =
+            compositor.find_id::<crate::ui::file_tree::FileTree>(crate::ui::file_tree::ID)
+        {
+            if should_focus {
+                tree.focus();
+            } else {
+                tree.blur();
+            }
+        }
+    }));
 }
 
 fn buffer_picker(cx: &mut Context) {

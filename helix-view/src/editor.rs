@@ -225,35 +225,35 @@ impl Default for FilePickerConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", default, deny_unknown_fields)]
-pub struct FileExplorerConfig {
-    /// IgnoreOptions
-    /// Enables ignoring hidden files.
-    /// Whether to hide hidden files in file explorer and global search results. Defaults to false.
+pub struct FileTreeConfig {
+    /// Width of the sidebar in columns. Clamped to [10, 80]. Defaults to 30.
+    pub width: u16,
+    /// Open the sidebar automatically at startup. Defaults to false.
+    pub enabled: bool,
+    /// When opening a new buffer, move the tree selection to its path. Defaults to false.
+    pub auto_reveal: bool,
+    /// Hide hidden files. Defaults to false.
     pub hidden: bool,
-    /// Enables following symlinks.
-    /// Whether to follow symbolic links in file picker and file or directory completions. Defaults to false.
+    /// Follow symbolic links. Defaults to false.
     pub follow_symlinks: bool,
-    /// Enables reading ignore files from parent directories. Defaults to false.
+    /// Read ignore files from parent directories. Defaults to false.
     pub parents: bool,
-    /// Enables reading `.ignore` files.
-    /// Whether to hide files listed in .ignore in file picker and global search results. Defaults to false.
+    /// Read `.ignore` files. Defaults to false.
     pub ignore: bool,
-    /// Enables reading `.gitignore` files.
-    /// Whether to hide files listed in .gitignore in file picker and global search results. Defaults to false.
+    /// Read `.gitignore` files. Defaults to false.
     pub git_ignore: bool,
-    /// Enables reading global .gitignore, whose path is specified in git's config: `core.excludefile` option.
-    /// Whether to hide files listed in global .gitignore in file picker and global search results. Defaults to false.
+    /// Read the global `.gitignore` (from git's `core.excludefile`). Defaults to false.
     pub git_global: bool,
-    /// Enables reading `.git/info/exclude` files.
-    /// Whether to hide files listed in .git/info/exclude in file picker and global search results. Defaults to false.
+    /// Read `.git/info/exclude`. Defaults to false.
     pub git_exclude: bool,
-    /// Whether to flatten single-child directories in file explorer. Defaults to true.
-    pub flatten_dirs: bool,
 }
 
-impl Default for FileExplorerConfig {
+impl Default for FileTreeConfig {
     fn default() -> Self {
         Self {
+            width: 30,
+            enabled: false,
+            auto_reveal: false,
             hidden: false,
             follow_symlinks: false,
             parents: false,
@@ -261,7 +261,6 @@ impl Default for FileExplorerConfig {
             git_ignore: false,
             git_global: false,
             git_exclude: false,
-            flatten_dirs: true,
         }
     }
 }
@@ -365,7 +364,8 @@ pub struct Config {
     /// Whether to display infoboxes. Defaults to true.
     pub auto_info: bool,
     pub file_picker: FilePickerConfig,
-    pub file_explorer: FileExplorerConfig,
+    #[serde(alias = "file-explorer")]
+    pub file_tree: FileTreeConfig,
     /// Configuration of the statusline elements
     pub statusline: StatusLineConfig,
     /// Shape for cursor in each mode
@@ -1119,7 +1119,7 @@ impl Default for Config {
             completion_trigger_len: 2,
             auto_info: true,
             file_picker: FilePickerConfig::default(),
-            file_explorer: FileExplorerConfig::default(),
+            file_tree: FileTreeConfig::default(),
             statusline: StatusLineConfig::default(),
             cursor_shape: CursorShapeConfig::default(),
             true_color: false,
@@ -1259,6 +1259,14 @@ pub struct Editor {
 
     pub mouse_down_range: Option<Range>,
     pub cursor_cache: CursorCache,
+
+    /// Width (columns) reserved on the left edge for the file tree sidebar.
+    /// Read by [`crate::editor::EditorView`] to clip the editor area; written
+    /// by the sidebar Component on render. `0` when the sidebar is closed.
+    pub sidebar_width: u16,
+    /// Whether the sidebar currently has keyboard focus. Read by mouse
+    /// handlers to decide focus transfers.
+    pub sidebar_focused: bool,
 }
 
 pub type Motion = Box<dyn Fn(&mut Editor)>;
@@ -1382,6 +1390,8 @@ impl Editor {
             mouse_down_range: None,
             cursor_cache: CursorCache::default(),
             dir_stack: VecDeque::with_capacity(DIR_STACK_CAP),
+            sidebar_width: 0,
+            sidebar_focused: false,
         }
     }
 

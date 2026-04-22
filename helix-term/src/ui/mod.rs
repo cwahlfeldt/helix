@@ -1,6 +1,7 @@
 mod completion;
 mod document;
 pub(crate) mod editor;
+pub mod file_tree;
 mod info;
 pub mod lsp;
 mod markdown;
@@ -309,112 +310,43 @@ pub fn file_picker(editor: &Editor, root: PathBuf) -> FilePicker {
     picker
 }
 
-type FileExplorer = Picker<(PathBuf, bool), (PathBuf, Style)>;
-
-pub fn file_explorer(root: PathBuf, editor: &Editor) -> Result<FileExplorer, std::io::Error> {
-    let directory_style = editor.theme.get("ui.text.directory");
-    let directory_content = directory_content(&root, editor)?;
-
-    let columns = [PickerColumn::new(
-        "path",
-        |(path, is_dir): &(PathBuf, bool), (root, directory_style): &(PathBuf, Style)| {
-            let name = path.strip_prefix(root).unwrap_or(path).to_string_lossy();
-            if *is_dir {
-                Span::styled(format!("{}/", name), *directory_style).into()
-            } else {
-                name.into()
-            }
-        },
-    )];
-    let picker = Picker::new(
-        columns,
-        0,
-        directory_content,
-        (root, directory_style),
-        move |cx, (path, is_dir): &(PathBuf, bool), action| {
-            if *is_dir {
-                let new_root = helix_stdx::path::normalize(path);
-                let callback = Box::pin(async move {
-                    let call: Callback =
-                        Callback::EditorCompositor(Box::new(move |editor, compositor| {
-                            if let Ok(picker) = file_explorer(new_root, editor) {
-                                compositor.push(Box::new(overlay::overlaid(picker)));
-                            }
-                        }));
-                    Ok(call)
-                });
-                cx.jobs.callback(callback);
-            } else if let Err(e) = cx.editor.open(path, action) {
-                let err = if let Some(err) = e.source() {
-                    format!("{}", err)
-                } else {
-                    format!("unable to open \"{}\"", path.display())
-                };
-                cx.editor.set_error(err);
-            }
-        },
-    )
-    .with_preview(|_editor, (path, _is_dir)| Some((path.as_path().into(), None)));
-
-    Ok(picker)
-}
-
-fn directory_content(root: &Path, editor: &Editor) -> Result<Vec<(PathBuf, bool)>, std::io::Error> {
+/// List a single directory's immediate contents (files and directories),
+/// honoring the file tree's ignore settings. Used by the file picker to
+/// render directory previews.
+pub(crate) fn directory_content(
+    root: &Path,
+    editor: &Editor,
+) -> Result<Vec<(PathBuf, bool)>, std::io::Error> {
     use ignore::WalkBuilder;
 
-    let config = editor.config();
-
+    let cfg = &editor.config().file_tree;
     let mut walk_builder = WalkBuilder::new(root);
-
     let mut content: Vec<(PathBuf, bool)> = walk_builder
-        .hidden(config.file_explorer.hidden)
-        .parents(config.file_explorer.parents)
-        .ignore(config.file_explorer.ignore)
-        .follow_links(config.file_explorer.follow_symlinks)
-        .git_ignore(config.file_explorer.git_ignore)
-        .git_global(config.file_explorer.git_global)
-        .git_exclude(config.file_explorer.git_exclude)
+        .hidden(cfg.hidden)
+        .parents(cfg.parents)
+        .ignore(cfg.ignore)
+        .follow_links(cfg.follow_symlinks)
+        .git_ignore(cfg.git_ignore)
+        .git_global(cfg.git_global)
+        .git_exclude(cfg.git_exclude)
         .max_depth(Some(1))
         .add_custom_ignore_filename(helix_loader::config_dir().join("ignore"))
         .add_custom_ignore_filename(".helix/ignore")
         .types(get_excluded_types())
         .build()
+        .filter_map(|entry| entry.ok())
         .filter_map(|entry| {
-            entry
-                .map(|entry| {
-                    let path = entry.path();
-                    let is_dir = path.is_dir();
-                    let mut path = path.to_path_buf();
-                    if is_dir && path != root && config.file_explorer.flatten_dirs {
-                        while let Some(single_child_directory) = get_child_if_single_dir(&path) {
-                            path = single_child_directory;
-                        }
-                    }
-                    (path, is_dir)
-                })
-                .ok()
-                .filter(|entry| entry.0 != root)
+            let path = entry.path().to_path_buf();
+            if path == root {
+                return None;
+            }
+            let is_dir = path.is_dir();
+            Some((path, is_dir))
         })
         .collect();
 
-    content.sort_by(|(path1, is_dir1), (path2, is_dir2)| (!is_dir1, path1).cmp(&(!is_dir2, path2)));
-
-    if root.parent().is_some() {
-        content.insert(0, (root.join(".."), true));
-    }
-
+    content.sort_by(|(p1, d1), (p2, d2)| (!d1, p1).cmp(&(!d2, p2)));
     Ok(content)
-}
-
-fn get_child_if_single_dir(path: &Path) -> Option<PathBuf> {
-    let mut entries = path.read_dir().ok()?;
-    let entry = entries.next()?.ok()?;
-    let entry_path = entry.path();
-    if entries.next().is_none() && entry_path.is_dir() {
-        Some(entry_path)
-    } else {
-        None
-    }
 }
 
 pub mod completers {
@@ -791,29 +723,5 @@ pub mod completers {
         }
 
         completions
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::fs::{create_dir, File};
-
-    use super::*;
-
-    #[test]
-    fn test_get_child_if_single_dir() {
-        let root = tempfile::tempdir().unwrap();
-
-        assert_eq!(get_child_if_single_dir(root.path()), None);
-
-        let dir = root.path().join("dir1");
-        create_dir(&dir).unwrap();
-
-        assert_eq!(get_child_if_single_dir(root.path()), Some(dir));
-
-        let file = root.path().join("file");
-        File::create(file).unwrap();
-
-        assert_eq!(get_child_if_single_dir(root.path()), None);
     }
 }

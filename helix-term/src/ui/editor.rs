@@ -1614,6 +1614,12 @@ impl Component for EditorView {
         if use_bufferline {
             editor_area = editor_area.clip_top(1);
         }
+        // Reserve columns on the left for the file tree sidebar, if open.
+        // The sidebar writes to `editor.sidebar_width` from its own render.
+        let sidebar_width = cx.editor.sidebar_width.min(editor_area.width);
+        if sidebar_width > 0 {
+            editor_area = editor_area.clip_left(sidebar_width);
+        }
 
         // if the terminal size suddenly changed, we need to trigger a resize
         cx.editor.resize(editor_area);
